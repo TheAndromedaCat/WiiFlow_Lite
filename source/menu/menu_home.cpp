@@ -138,10 +138,51 @@ bool CMenu::_Home(void)
                 else
                 {
                     u8 status = 0;
-                    if(RA_EXI_GetStatus(&status))
-                        _error(ra_home_status_text(status));
-                    else
+                    if(!RA_EXI_GetStatus(&status))
                         _error(L"Adapter connected, but its status could not be read.");
+                    else if(status == RA_STATUS_GAME_LOADED || status == RA_STATUS_ACTIVE)
+                    {
+                        static u16 pageNumber = 0;
+                        static u8 nonce = 0;
+                        ra_ach_page_t pageData;
+                        int result = 0;
+                        ++nonce;
+                        for(int attempt = 0; attempt < 6; ++attempt)
+                        {
+                            result = RA_EXI_GetAchievementPage(pageNumber, nonce, &pageData);
+                            if(result != 0) break;
+                            usleep(200000);
+                        }
+                        if(result == 1 && pageData.count != 0)
+                        {
+                            wchar_t first[RA_ACH_TITLE_BYTES] = {0};
+                            wchar_t second[RA_ACH_TITLE_BYTES] = {0};
+                            mbstowcs(first, pageData.entries[0].title, RA_ACH_TITLE_BYTES-1);
+                            if(pageData.count > 1)
+                                mbstowcs(second, pageData.entries[1].title, RA_ACH_TITLE_BYTES-1);
+                            wchar_t message[256];
+                            swprintf(message, 256,
+                                L"RetroAchievements (page %u)\n%ls (%u pts)\n%ls (%u pts)\nSelect again for next page.",
+                                (unsigned)(pageNumber+1), first,
+                                (unsigned)ra_ach_read_be16(pageData.entries[0].points_be),
+                                second, pageData.count > 1
+                                  ? (unsigned)ra_ach_read_be16(pageData.entries[1].points_be):0);
+                            _error(message);
+                            const u16 total = ra_ach_read_be16(pageData.total_be);
+                            pageNumber = ((u32)(pageNumber+1)*RA_ACH_PAGE_SIZE >= total) ? 0 : pageNumber+1;
+                        }
+                        else if(result == 0)
+                            _error(L"Achievements are loading. Open this menu again.");
+                        else if(result < 0)
+                            _error(L"Achievement listing requires updated adapter firmware.");
+                        else
+                        {
+                            pageNumber = 0;
+                            _error(L"No achievements on this page.");
+                        }
+                    }
+                    else
+                        _error(ra_home_status_text(status));
                 }
                 _showHome();
             }
@@ -321,7 +362,11 @@ void CMenu::_showHome(void)
 		m_btnMgr.show(m_homeBtnExitTo);
 	}
 	m_btnMgr.show(m_homeBtnSettings);
+#ifdef RA_DOLPHIN_MOCK
+    if(true) /* Always show the fixture in the Dolphin-only test build. */
+#else
     if(m_cfg.getBool("GENERAL", "retroachievements", false))
+#endif
     {
         m_btnMgr.show(m_homeBtnRA);
     }

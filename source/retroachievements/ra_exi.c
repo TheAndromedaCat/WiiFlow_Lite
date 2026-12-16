@@ -376,6 +376,9 @@ static bool ra_usb_identify(void)
 
 bool RA_EXI_Probe(void)
 {
+#ifdef RA_DOLPHIN_MOCK
+    return true; /* Offline fixture, no adapter access. */
+#endif
     ra_log("[RA_EXI] Probe start");
 
     /* USB adapter first: if it is in the USB device list, that is the link
@@ -454,6 +457,11 @@ bool RA_EXI_Probe(void)
  * Uses the link selected by RA_EXI_Probe, and validates the response. */
 bool RA_EXI_GetStatus(u8 *status)
 {
+#ifdef RA_DOLPHIN_MOCK
+    if (!status) return false;
+    *status = RA_STATUS_GAME_LOADED;
+    return true;
+#endif
     if (!status || g_link == RA_LINK_NONE)
         return false;
     ra_gc_header_t hdr;
@@ -473,6 +481,39 @@ bool RA_EXI_GetStatus(u8 *status)
  * has no 0x0C handler and fails validation cleanly. Not called per frame. */
 int RA_EXI_GetAchievementPage(u16 page, u8 nonce, ra_ach_page_t *out)
 {
+#ifdef RA_DOLPHIN_MOCK
+    /* Deterministic mock; no achievements are submitted. */
+    if (!out) return -1;
+    memset(out, 0, sizeof(*out));
+    out->version = RA_ACH_PAGE_VERSION;
+    out->flags = RA_ACH_PAGE_READY;
+    out->nonce = nonce;
+    ra_ach_write_be16(out->page_be, page);
+    ra_ach_write_be16(out->total_be, 6);
+    if (page > 2) return 1;
+    out->count = RA_ACH_PAGE_SIZE;
+    static const char *titles[6] = {
+        "Welcome to RetroAchievements", "First Victory",
+        "Challenge Accepted", "On the Road",
+        "Master Explorer", "Completionist"
+    };
+    static const char *descs[6] = {
+        "Connect the mock adapter.", "Win one race.",
+        "Enter a challenge mode.", "Complete five levels.",
+        "Explore a secret area.", "Unlock every achievement."
+    };
+    for (u32 i = 0; i < RA_ACH_PAGE_SIZE; ++i) {
+        const u32 idx = (u32)page * RA_ACH_PAGE_SIZE + i;
+        ra_ach_page_entry_t *entry = &out->entries[i];
+        ra_ach_write_be32(entry->id_be, 1000 + idx);
+        ra_ach_write_be16(entry->points_be, (u16)(5u + idx * 5u));
+        entry->unlocked = idx < 2;
+        entry->percent = idx < 2 ? 100 : (idx == 3 ? 60 : 0);
+        strncpy(entry->title, titles[idx], sizeof(entry->title)-1);
+        strncpy(entry->description, descs[idx], sizeof(entry->description)-1);
+    }
+    return 1;
+#endif
     if (!out || g_link == RA_LINK_NONE)
         return -1;
     const u8 tx[7] = {
