@@ -469,6 +469,42 @@ bool RA_EXI_GetStatus(u8 *status)
     *status = resp->status;
     return true;
 }
+/* Request a bounded, immutable 2-item page from the ESP32. Older firmware
+ * has no 0x0C handler and fails validation cleanly. Not called per frame. */
+int RA_EXI_GetAchievementPage(u16 page, u8 nonce, ra_ach_page_t *out)
+{
+    if (!out || g_link == RA_LINK_NONE)
+        return -1;
+    const u8 tx[7] = {
+        RA_MAGIC_GC_TO_ESP, RA_CMD_GET_ACH_PAGE, 0, 3,
+        (u8)(page >> 8), (u8)page, nonce
+    };
+    u8 rx[sizeof(ra_esp_header_t) + sizeof(ra_ach_page_t)] = {0};
+    if (ra_transaction(tx, sizeof(tx), rx, sizeof(rx)) < 0)
+        return -1;
+    if (rx[0] != RA_MAGIC_ESP_TO_GC ||
+        (((u16)rx[4] << 8) | rx[5]) != sizeof(ra_ach_page_t))
+        return -1;
+
+    ra_ach_page_t result;
+    memcpy(&result, rx + sizeof(ra_esp_header_t), sizeof(result));
+    if (result.version != RA_ACH_PAGE_VERSION ||
+        ra_ach_read_be16(result.page_be) != page ||
+        result.nonce != nonce ||
+        result.count > RA_ACH_PAGE_SIZE ||
+        (result.flags & ~RA_ACH_PAGE_READY) != 0)
+        return -1;
+    if (!(result.flags & RA_ACH_PAGE_READY))
+        return 0;
+    for (u32 i = 0; i < result.count; ++i) {
+        /* Reject malformed strings instead of reading outside a packet. */
+        if (!memchr(result.entries[i].title, 0, RA_ACH_TITLE_BYTES) ||
+            !memchr(result.entries[i].description, 0, RA_ACH_DESC_BYTES))
+            return -1;
+    }
+    memcpy(out, &result, sizeof(result));
+    return 1;
+}
 bool RA_EXI_ResetCredentials(void)
 {
     ra_log("[RA_EXI] ResetCredentials start");
