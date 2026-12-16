@@ -20,6 +20,7 @@
 #define _RA_EXI_H_
 
 #include <gctypes.h>
+#include "ra_achievement_page.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -33,6 +34,17 @@ extern "C" {
  * @return true if the adapter is detected and responding
  */
 bool RA_EXI_Probe(void);
+
+/* Read-only adapter status query for native WiiFlow menus.
+ * Returns false if the link is unavailable or the response is invalid.
+ * The caller must probe first; no adapter state is modified. */
+bool RA_EXI_GetStatus(u8 *status);
+
+/* Bounded achievement page, valid only after a game has been loaded.
+ * Return 1 = complete page, 0 = adapter preparing it (retry after delay),
+ * -1 = invalid/unsupported/disconnected response. No game is modified. */
+
+int RA_EXI_GetAchievementPage(u16 page, u8 nonce, ra_ach_page_t *out);
 
 /**
  * Result of the pre-boot LOAD_GAME handshake. Anything but RA_LOAD_OK

@@ -15,6 +15,8 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  ****************************************************************************/
 #include "menu.hpp"
+#include "retroachievements/ra_exi.h"
+#include "retroachievements/gc_ra_protocol.h"
 #include "channel/nand.hpp"
 #include "loader/cios.h"
 #include "loader/nk.h"
@@ -33,6 +35,7 @@ s16 m_homeBtnCredits;
 s16 m_homeBtnShutdown;
 s16 m_homeBtnExitTo;
 s16 m_homeBtnSettings;
+s16 m_homeBtnRA;
 
 s16 m_homeLblBattery;
 
@@ -54,6 +57,28 @@ s16 m_shutdownBtnCancel;
 TexData m_homeBg;
 static const wstringEx PLAYER_BATTERY_LABEL("P1 %003.f%% | P2 %003.f%% | P3 %003.f%% | P4 %003.f%%");
 
+/* This is the loader HOME menu, not the menu embedded in a running game. */
+static const wchar_t *ra_home_status_text(u8 status)
+{
+    switch (status) {
+    case RA_STATUS_INITIALIZING:    return L"Adapter initializing";
+    case RA_STATUS_WIFI_CONNECTING: return L"Connecting to Wi-Fi";
+    case RA_STATUS_WIFI_CONNECTED:  return L"Wi-Fi connected";
+    case RA_STATUS_LOGGING_IN:      return L"Signing in to RetroAchievements";
+    case RA_STATUS_LOGGED_IN:       return L"Signed in; ready to load a game";
+    case RA_STATUS_LOADING_GAME:    return L"Loading achievements";
+    case RA_STATUS_GAME_LOADED:     return L"Achievements loaded";
+    case RA_STATUS_ACTIVE:          return L"Evaluating achievements";
+    case RA_STATUS_PORTAL:          return L"Adapter needs Wi-Fi/account setup";
+    case RA_STATUS_PROCESSING:      return L"Processing achievement set";
+    case RA_STATUS_ERROR_WIFI:      return L"Wi-Fi/network error";
+    case RA_STATUS_ERROR_LOGIN:     return L"RetroAchievements sign-in error";
+    case RA_STATUS_ERROR_GAME:      return L"Game loading error";
+    case RA_STATUS_ERROR_PROTOCOL:  return L"Adapter protocol error";
+    case RA_STATUS_ERROR_UNKNOWN_GAME: return L"Game not recognized";
+    default: return L"Adapter returned an unknown status";
+    }
+}
 bool CMenu::_Home(void)
 {
 	SetupInput();
@@ -105,7 +130,63 @@ bool CMenu::_Home(void)
 				m_refreshGameList = true;
 				break;
 			}
-			else if(m_btnMgr.selected(m_homeBtnSettings))
+			else if(m_btnMgr.selected(m_homeBtnRA))
+            {
+                _hideHome();
+                if(!RA_EXI_Probe())
+                    _error(L"RetroAchievements adapter not detected. Check USB or Slot B.");
+                else
+                {
+                    u8 status = 0;
+                    if(!RA_EXI_GetStatus(&status))
+                        _error(L"Adapter connected, but its status could not be read.");
+                    else if(status == RA_STATUS_GAME_LOADED || status == RA_STATUS_ACTIVE)
+                    {
+                        static u16 pageNumber = 0;
+                        static u8 nonce = 0;
+                        ra_ach_page_t pageData;
+                        int result = 0;
+                        ++nonce;
+                        for(int attempt = 0; attempt < 6; ++attempt)
+                        {
+                            result = RA_EXI_GetAchievementPage(pageNumber, nonce, &pageData);
+                            if(result != 0) break;
+                            usleep(200000);
+                        }
+                        if(result == 1 && pageData.count != 0)
+                        {
+                            wchar_t first[RA_ACH_TITLE_BYTES] = {0};
+                            wchar_t second[RA_ACH_TITLE_BYTES] = {0};
+                            mbstowcs(first, pageData.entries[0].title, RA_ACH_TITLE_BYTES-1);
+                            if(pageData.count > 1)
+                                mbstowcs(second, pageData.entries[1].title, RA_ACH_TITLE_BYTES-1);
+                            wchar_t message[256];
+                            swprintf(message, 256,
+                                L"RetroAchievements (page %u)\n%ls (%u pts)\n%ls (%u pts)\nSelect again for next page.",
+                                (unsigned)(pageNumber+1), first,
+                                (unsigned)ra_ach_read_be16(pageData.entries[0].points_be),
+                                second, pageData.count > 1
+                                  ? (unsigned)ra_ach_read_be16(pageData.entries[1].points_be):0);
+                            _error(message);
+                            const u16 total = ra_ach_read_be16(pageData.total_be);
+                            pageNumber = ((u32)(pageNumber+1)*RA_ACH_PAGE_SIZE >= total) ? 0 : pageNumber+1;
+                        }
+                        else if(result == 0)
+                            _error(L"Achievements are loading. Open this menu again.");
+                        else if(result < 0)
+                            _error(L"Achievement listing requires updated adapter firmware.");
+                        else
+                        {
+                            pageNumber = 0;
+                            _error(L"No achievements on this page.");
+                        }
+                    }
+                    else
+                        _error(ra_home_status_text(status));
+                }
+                _showHome();
+            }
+            else if(m_btnMgr.selected(m_homeBtnSettings))
 			{
 				_hideHome();
 				_configMain();
@@ -281,6 +362,14 @@ void CMenu::_showHome(void)
 		m_btnMgr.show(m_homeBtnExitTo);
 	}
 	m_btnMgr.show(m_homeBtnSettings);
+#ifdef RA_DOLPHIN_MOCK
+    if(true) /* Always show the fixture in the Dolphin-only test build. */
+#else
+    if(m_cfg.getBool("GENERAL", "retroachievements", false))
+#endif
+    {
+        m_btnMgr.show(m_homeBtnRA);
+    }
 	m_btnMgr.show(m_homeBtnSelPlugin);
 
 	m_btnMgr.show(m_homeLblBattery);
@@ -331,6 +420,7 @@ void CMenu::_hideHome(bool instant)
 	m_btnMgr.hide(m_homeBtnShutdown, instant);
 	m_btnMgr.hide(m_homeBtnExitTo, instant);
 	m_btnMgr.hide(m_homeBtnSettings, instant);
+    m_btnMgr.hide(m_homeBtnRA, instant);
 
 	m_btnMgr.hide(m_homeLblBattery, instant);
 
@@ -379,8 +469,9 @@ void CMenu::_initHomeAndExitToMenu()
 	m_homeBtnShutdown = _addButton("HOME/SHUTDOWN", theme.btnFont, L"", 330, 180, 250, 48, theme.btnFontColor);
 	m_homeBtnExitTo = _addButton("HOME/EXIT_TO", theme.btnFont, L"", 330, 260, 250, 48, theme.btnFontColor);
 	m_homeBtnSettings = _addButton("HOME/SETTINGS", theme.btnFont, L"", 330, 340, 250, 48, theme.btnFontColor);
+    m_homeBtnRA = _addButton("HOME/RETROACHIEVEMENTS", theme.btnFont, L"", 214, 400, 212, 35, theme.btnFontColor);
 
-	m_homeLblBattery = _addLabel("HOME/BATTERY", theme.btnFont, L"", 0, 420, 640, 48, theme.btnFontColor, FTGX_JUSTIFY_CENTER | FTGX_ALIGN_MIDDLE, theme.btnTexC);
+	m_homeLblBattery = _addLabel("HOME/BATTERY", theme.btnFont, L"", 0, 440, 640, 35, theme.btnFontColor, FTGX_JUSTIFY_CENTER | FTGX_ALIGN_MIDDLE, theme.btnTexC);
 
 	_setHideAnim(m_homeLblTitle, "HOME/TITLE", 0, 0, -2.f, 0.f);
 
@@ -393,6 +484,7 @@ void CMenu::_initHomeAndExitToMenu()
 	_setHideAnim(m_homeBtnShutdown, "HOME/SHUTDOWN", -50, 0, 1.f, 0.f);
 	_setHideAnim(m_homeBtnExitTo, "HOME/EXIT_TO", -50, 0, 1.f, 0.f);
 	_setHideAnim(m_homeBtnSettings, "HOME/SETTINGS", -50, 0, 1.f, 0.f);
+    _setHideAnim(m_homeBtnRA, "HOME/RETROACHIEVEMENTS", 0, 0, -2.f, 0.f);
 
 	_setHideAnim(m_homeLblBattery, "HOME/BATTERY", 0, 0, -2.f, 0.f);
 
@@ -451,6 +543,7 @@ void CMenu::_textHome(void)
 	m_btnMgr.setText(m_homeBtnShutdown, _t("home13", L"Shutdown"));
 	m_btnMgr.setText(m_homeBtnExitTo, _t("home5", L"Exit To"));
 	m_btnMgr.setText(m_homeBtnSettings, _t("cfg1", L"Settings"));
+    m_btnMgr.setText(m_homeBtnRA, _t("home_ra", L"RetroAchievements"));
 }
 
 void CMenu::_textExitTo(void)

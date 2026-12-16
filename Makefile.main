@@ -57,6 +57,11 @@ ios			:=	249
 FALSE_POSITIVES := -Wno-array-bounds -Wno-stringop-overflow -Wno-stringop-overread
 CFLAGS		=	-g -ggdb -O2 -Wall -Wno-multichar -Wno-address-of-packed-member -Wextra $(FALSE_POSITIVES) $(MACHDEP) $(INCLUDE) -D_GNU_SOURCE -DHAVE_CONFIG_H
 CXXFLAGS	=	$(CFLAGS) -std=c++20
+# Opt-in offline adapter fixture for Dolphin. Never part of a normal release.
+ifeq ($(RA_DOLPHIN_MOCK),1)
+CFLAGS += -DRA_DOLPHIN_MOCK
+endif
+
 LDFLAGS		=	-g -ggdb $(MACHDEP) -Wl,-Map,$(notdir $@).map,--section-start,.init=0x80620000,-wrap,malloc,-wrap,free,-wrap,memalign,-wrap,calloc,-wrap,realloc,-wrap,malloc_usable_size,-wrap,wiiuse_register
 
 ifeq ($(GITHUB_ACTIONS),true)
