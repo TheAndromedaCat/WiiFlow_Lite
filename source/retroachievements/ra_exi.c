@@ -450,6 +450,25 @@ bool RA_EXI_Probe(void)
     return false;
 }
 
+/* Read-only status request: does not reset credentials or start a game.
+ * Uses the link selected by RA_EXI_Probe, and validates the response. */
+bool RA_EXI_GetStatus(u8 *status)
+{
+    if (!status || g_link == RA_LINK_NONE)
+        return false;
+    ra_gc_header_t hdr;
+    hdr.magic = RA_MAGIC_GC_TO_ESP;
+    hdr.command = RA_CMD_STATUS;
+    hdr.payload_len = 0;
+    u8 rx[sizeof(ra_esp_header_t)] = {0};
+    if (ra_transaction(&hdr, sizeof(hdr), rx, sizeof(rx)) < 0)
+        return false;
+    const ra_esp_header_t *resp = (const ra_esp_header_t *)rx;
+    if (resp->magic != RA_MAGIC_ESP_TO_GC || resp->data_len != 0)
+        return false;
+    *status = resp->status;
+    return true;
+}
 bool RA_EXI_ResetCredentials(void)
 {
     ra_log("[RA_EXI] ResetCredentials start");

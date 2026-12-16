@@ -34,6 +34,11 @@ extern "C" {
  */
 bool RA_EXI_Probe(void);
 
+/* Read-only adapter status query for native WiiFlow menus.
+ * Returns false if the link is unavailable or the response is invalid.
+ * The caller must probe first; no adapter state is modified. */
+bool RA_EXI_GetStatus(u8 *status);
+
 /**
  * Result of the pre-boot LOAD_GAME handshake. Anything but RA_LOAD_OK
  * aborts the boot when RetroAchievements is enabled — each value maps to
